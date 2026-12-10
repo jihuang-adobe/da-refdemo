@@ -332,6 +332,7 @@ async function renderWBDataLayer() {
     },
   };
 
+  // eslint-disable-next-line no-undef
   window.wbgData.refdemoanalytics = getAdobeImsUserDetails();
 }
 

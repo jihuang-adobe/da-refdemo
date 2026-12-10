@@ -38,41 +38,63 @@ const ACTION_ICONS = {
   clock: () => html`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>`,
   refresh: () => html`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v5h-5"></path></svg>`,
   info: () => html`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 8h.01"></path></svg>`,
+  gear: () => html`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`,
   comment: () => html`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"></path></svg>`,
 };
 
-/* ── Placeholders config ─────────────────────────────────────────────── */
+/* ── Friendly errors ─────────────────────────────────────────────────── */
 
-function buildPlaceholdersUrl() {
-  return '/config/placeholders.json';
-}
-
-// Shared key/value reader for /config/placeholders.json
-async function fetchPlaceholderLookup(org, repo) {
-  const url = buildPlaceholdersUrl(org, repo);
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Placeholders fetch failed: ${resp.status}`);
-  const json = await resp.json();
-
-  const lookup = {};
-  (json.data || []).forEach((row) => {
-    if (row.key) lookup[row.key.toLowerCase()] = row.value || '';
-  });
-  return lookup;
-}
-
-async function fetchPlaceholders(org, repo) {
-  const lookup = await fetchPlaceholderLookup(org, repo);
-
-  let rawPayload = lookup['external-service-payload'] || '';
-  if (rawPayload.startsWith("'") && rawPayload.endsWith("'")) {
-    rawPayload = rawPayload.slice(1, -1);
+// Turn raw errors such as `HTTP 403 {"error":{"message":"…"}}` into a short
+// title plus the human-readable detail Workfront returned.
+function friendlyError(err) {
+  const raw = (err && err.message) || String(err || '');
+  let detail = raw;
+  const brace = raw.indexOf('{');
+  if (brace !== -1) {
+    try {
+      const json = JSON.parse(raw.slice(brace));
+      detail = json.error?.message || json.message || raw.slice(0, brace);
+    } catch (e) {
+      detail = raw.slice(0, brace);
+    }
   }
+  detail = detail.replace(/\s*[–-]\s*$/, '').replace(/^HTTP \d+\s*/, '').trim();
+  if (/failed:?\s*\d{3}\s*$/i.test(detail)) detail = '';
+  const status = Number((raw.match(/\b(?:HTTP |: )?(401|403|404|429|5\d\d)\b/) || [])[1]);
+  let title = 'Something went wrong';
+  if (/failed to fetch|networkerror/i.test(raw)) {
+    title = 'Can\'t reach Workfront';
+    detail = 'Check your connection and try again.';
+  } else if (status === 401) {
+    title = 'Not signed in to Workfront';
+    detail = detail || 'Your session may have expired. Reload and sign in again.';
+  } else if (status === 403) {
+    title = 'You don\'t have permission';
+  } else if (status === 404) {
+    title = 'Not found';
+  } else if (status === 429) {
+    title = 'Too many requests';
+    detail = 'Wait a moment and try again.';
+  } else if (status >= 500) {
+    title = 'Workfront had a problem';
+  }
+  return { title, detail: detail || raw };
+}
 
-  return {
-    externalServiceUrl: lookup['external-service-url'] || '',
-    externalServicePayload: rawPayload,
-  };
+function renderAlert(err, { title, onRetry, onDismiss } = {}) {
+  const friendly = friendlyError(err);
+  return html`
+    <div class="alert" role="alert">
+      <span class="alert-icon">${iconFailure()}</span>
+      <div class="alert-body">
+        <strong class="alert-title">${title || friendly.title}</strong>
+        ${friendly.detail ? html`<p class="alert-detail">${friendly.detail}</p>` : nothing}
+      </div>
+      <div class="alert-actions">
+        ${onRetry ? html`<button type="button" class="alert-btn" @click=${onRetry}>Retry</button>` : nothing}
+        ${onDismiss ? html`<button type="button" class="alert-btn secondary" @click=${onDismiss}>Dismiss</button>` : nothing}
+      </div>
+    </div>`;
 }
 
 // Static Workfront API paths, appended to the configured instance URL.
@@ -86,44 +108,84 @@ const WORKFRONT_NOTE_SEARCH_PATH = `${WORKFRONT_NOTE_PATH}/search`;
 const COMMENT_MAX_LENGTH = 2000;
 const AIO_WF_ACTION_ENDPOINT = 'https://675172-referencedemopartner-stage.adobeioruntime.net/api/v1/web/ref-demo-api-gateway/wf-actions';
 
-// Workfront endpoints derived from a single "workfront-instance-url"
-// (e.g. https://aemshowcase2.my.workfront.com). URLs are only built when it is set.
-async function fetchWorkfrontConfig(org, repo) {
-  const lookup = await fetchPlaceholderLookup(org, repo);
-  const instance = (lookup['workfront-instance-url'] || '').replace(/\/+$/, '');
-  if (!instance) {
-    return {
-      instance: '', tasksUrl: '', actionUrl: '', experienceOrg: '', solutionOrg: '',
-    };
-  }
+/* ── User profile ────────────────────────────────────────────────────── */
 
-  let instanceSlug = '';
+async function fetchUserProfile(token) {
   try {
-    instanceSlug = new URL(instance).hostname.split('.')[0] || '';
+    const resp = await fetch('https://ims-na1.adobelogin.com/ims/profile/v1', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!resp.ok) return { userName: '', userEmail: '' };
+    const profile = await resp.json();
+    return {
+      userName: profile.displayName || profile.name || '',
+      userEmail: profile.email || '',
+    };
   } catch (e) {
-    instanceSlug = '';
+    // eslint-disable-next-line no-console
+    console.warn('[task-management] Failed to fetch user profile:', e);
+    return { userName: '', userEmail: '' };
   }
+}
 
-  const experienceOrg = (lookup['workfront-experience-org'] || instanceSlug || '').replace(/^@/, '');
-  const solutionOrg = lookup['workfront-experience-solution-org'] || (experienceOrg ? `so:${experienceOrg}-Production` : '');
+// Workfront entries from the IMS profile's product context (the products the
+// user is entitled to under their Adobe org). Needs the token to carry the
+// additional_info.projectedProductContext scope.
+async function fetchWorkfrontEntitlements(token) {
+  try {
+    const resp = await fetch('https://ims-na1.adobelogin.com/ims/profile/v1', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!resp.ok) return { error: `IMS profile returned ${resp.status}`, entries: [] };
+    const profile = await resp.json();
+    if (!profile.projectedProductContext) {
+      return { error: 'Token has no projectedProductContext scope', entries: [] };
+    }
+    const entries = profile.projectedProductContext
+      .map((c) => c.prodCtx)
+      .filter((c) => c && /workfront|\bwf\b/i.test(JSON.stringify(c)));
+    const details = entries.map((c) => {
+      try {
+        const data = JSON.parse(c.fulfillable_data);
+        const url = (data.hostname.startsWith('http') ? data.hostname : `https://${data.hostname}`).replace(/\/+$/, '');
+        return { url, label: data.subdomain || new URL(url).hostname.split('.')[0], lane: data.lane || '' };
+      } catch (e) {
+        return null;
+      }
+    }).filter(Boolean);
+    const unique = details.filter((d, i) => details.findIndex((x) => x.url === d.url) === i);
+    return { entries, details: unique, instances: unique.map((d) => d.url) };
+  } catch (e) {
+    return { error: e.message, entries: [] };
+  }
+}
 
+// The instance an author picked in the Setup tab (per browser, per site).
+const instanceStorageKey = (org, repo) => `task-management:wf-instance:${org}/${repo}`;
+
+// Workfront endpoints derived from the instance chosen in the Setup tab (saved per
+// browser and site). Defaults to the first instance in the user's Adobe org entitlements.
+async function fetchWorkfrontConfig(org, repo, token) {
+  const instances = token ? (await fetchWorkfrontEntitlements(token)).instances || [] : [];
+  const saved = localStorage.getItem(instanceStorageKey(org, repo));
+  const instance = instances.includes(saved) ? saved : instances[0] || '';
+  if (!instance) return { instance: '', tasksUrl: '', actionUrl: '' };
   return {
     instance,
     tasksUrl: `${instance}${WORKFRONT_TASKS_SEARCH_PATH}`,
     actionUrl: `${instance}${WORKFRONT_TASK_ACTION_PATH}`,
-    experienceOrg,
-    solutionOrg,
   };
 }
 
+// Links open in the Workfront instance itself.
 function buildWorkfrontProjectUiUrl(config, projectId) {
-  if (!config?.experienceOrg || !config?.solutionOrg || !projectId) return '';
-  return `https://experience.adobe.com/#/@${config.experienceOrg}/${config.solutionOrg}/workfront/project/${projectId}/tasks`;
+  if (!config?.instance || !projectId) return '';
+  return `${config.instance}/project/${projectId}/overview`;
 }
 
 function buildWorkfrontTaskUiUrl(config, taskId) {
-  if (!config?.experienceOrg || !config?.solutionOrg || !taskId) return '';
-  return `https://experience.adobe.com/#/@${config.experienceOrg}/${config.solutionOrg}/workfront/task/${taskId}`;
+  if (!config?.instance || !taskId) return '';
+  return `${config.instance}/task/${taskId}/updates`;
 }
 
 // Resolve a Workfront user ID from an email address.
@@ -142,6 +204,21 @@ async function fetchWorkfrontUserId(instance, email, token) {
   const json = await resp.json();
   const user = (json.data || [])[0];
   return user ? user.ID : '';
+}
+
+// Look up a Workfront project by exact name; returns { ID, name } or null.
+async function findWorkfrontProject(instance, name, token) {
+  const target = new URL(AIO_WF_ACTION_ENDPOINT);
+  target.searchParams.set('url', `${instance}${WORKFRONT_API_BASE}/proj/search`);
+  target.searchParams.set('name', name);
+  target.searchParams.set('name_Mod', 'cieq');
+  target.searchParams.set('fields', 'ID,name');
+  target.searchParams.set('method', 'GET');
+  const resp = await fetch(target.toString(), { headers: { Authorization: `Bearer ${token}` } });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status} ${(await resp.text()).slice(0, 300)}`);
+  const json = await resp.json();
+  if (json.error) throw new Error(json.error.message);
+  return (json.data || [])[0] || null;
 }
 
 async function fetchWorkfrontUsers(instance, token) {
@@ -200,7 +277,7 @@ const WORKFRONT_TASK_FIELDS = [
   'ID', 'name', 'status', 'percentComplete', 'priority', 'priorityColor', 'condition',
   'plannedStartDate', 'plannedCompletionDate', 'commitDate', 'canStart', 'isReady',
   'isStatusComplete', 'hasDocuments', 'hasNotes', 'hasMessages',
-  'workRequired', 'taskNumber', 'URL', 'project:name', 'projectID', 'assignedTo:name', 'assignedToID', 'objCode',
+  'workRequired', 'taskNumber', 'description', 'URL', 'project:name', 'projectID', 'assignedTo:name', 'assignedToID', 'objCode',
 ].join(',');
 
 // Workfront dates look like "2026-08-07T09:00:00:000-0700" — show just the date part.
@@ -375,24 +452,51 @@ async function addTaskComment(instance, taskId, text, token, mentionedUsers = []
   return json;
 }
 
-/* ── User profile ────────────────────────────────────────────────────── */
+async function createWorkfrontProject(instance, name, token) {
+  const target = new URL(AIO_WF_ACTION_ENDPOINT);
+  target.searchParams.set('url', `${instance}${WORKFRONT_API_BASE}/proj`);
+  target.searchParams.set('method', 'POST');
+  target.searchParams.set('name', name);
 
-async function fetchUserProfile(token) {
+  const resp = await fetch(target.toString(), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const body = await resp.text();
+  if (!resp.ok) throw new Error(`HTTP ${resp.status} ${body.slice(0, 300)}`);
+  const json = JSON.parse(body);
+  if (json.error || !json.data?.ID) throw new Error(json.error?.message || 'No project ID returned');
+  return json.data;
+}
+
+// Create a review task for the page under the site's Workfront project,
+// assigned to the current user when their Workfront user can be resolved.
+async function createReviewTask(instance, project, page, token) {
+  let assignedToId = '';
   try {
-    const resp = await fetch('https://ims-na1.adobelogin.com/ims/profile/v1', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!resp.ok) return { userName: '', userEmail: '' };
-    const profile = await resp.json();
-    return {
-      userName: profile.displayName || profile.name || '',
-      userEmail: profile.email || '',
-    };
+    const { userEmail } = await fetchUserProfile(token);
+    assignedToId = await fetchWorkfrontUserId(instance, userEmail, token);
   } catch (e) {
-    // eslint-disable-next-line no-console
-    console.warn('[task-management] Failed to fetch user profile:', e);
-    return { userName: '', userEmail: '' };
+    // unassigned task is still created
   }
+  const target = new URL(AIO_WF_ACTION_ENDPOINT);
+  target.searchParams.set('url', `${instance}${WORKFRONT_TASK_ACTION_PATH}`);
+  target.searchParams.set('method', 'POST');
+  target.searchParams.set('updates', JSON.stringify({
+    name: `Review: ${page.title}`,
+    projectID: project.ID,
+    description: `Please review ${page.url}`,
+    ...(assignedToId ? { assignedToID: assignedToId } : {}),
+  }));
+  const resp = await fetch(target.toString(), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const body = await resp.text();
+  if (!resp.ok) throw new Error(`Workfront task creation failed: ${resp.status} ${body.slice(0, 300)}`);
+  const json = JSON.parse(body);
+  if (json.error || !json.data?.ID) throw new Error(json.error?.message || 'Workfront did not confirm the task was created.');
+  return json.data;
 }
 
 /* ── Resolve org / repo from DA SDK context ──────────────────────────── */
@@ -455,82 +559,6 @@ const REVIEW_PROGRESS_SEQUENCE = [
 
 const REVIEW_SLOW_HINT = 'About to finish... just a few more seconds...';
 
-/* ── External service call ───────────────────────────────────────────── */
-
-async function invokeExternalService(token, context, onProgress = () => {}) {
-  onProgress('Fetching page details…');
-  // eslint-disable-next-line no-console
-  console.log('[task-management] DA SDK context →', JSON.stringify(context, null, 2));
-
-  const { org, repo, path } = resolveOrgRepo(context);
-  // eslint-disable-next-line no-console
-  console.log('[task-management] Resolved →', { org, repo, path });
-
-  onProgress('Collecting user details…');
-  const [profile, config, pageTitle] = await Promise.all([
-    fetchUserProfile(token),
-    fetchPlaceholders(org, repo).catch((err) => {
-      // eslint-disable-next-line no-console
-      console.warn('[task-management] Placeholders fetch failed:', err);
-      return { externalServiceUrl: '', externalServicePayload: '' };
-    }),
-    fetchPageTitle(org, repo, path, token),
-  ]);
-
-  const resolvedUrl = config.externalServiceUrl;
-  if (!resolvedUrl) {
-    throw new Error(
-      'External service URL is not configured. Add an "external-service-url" entry to /config/placeholders.json.',
-    );
-  }
-
-  let resolvedPayload;
-  if (config.externalServicePayload) {
-    try {
-      resolvedPayload = JSON.parse(config.externalServicePayload);
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.warn('[task-management] Failed to parse custom payload, using default:', e);
-    }
-  }
-
-  if (!resolvedPayload) {
-    resolvedPayload = {
-      org,
-      repo,
-      path,
-      'user-name': profile.userName,
-      'user-email': profile.userEmail,
-    };
-  }
-
-  resolvedPayload.aemPageUrl = buildAemPageUrl(org, repo, path);
-  resolvedPayload['page-title'] = pageTitle;
-
-  onProgress('Creating project in Workfront…');
-  // eslint-disable-next-line no-console
-  console.log('[task-management] Calling service →', resolvedUrl);
-
-  const resp = await fetch(resolvedUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(resolvedPayload),
-  });
-
-  if (!resp.ok) {
-    const errorBody = await resp.text();
-    throw new Error(`External service error: ${resp.status} – ${errorBody}`);
-  }
-
-  onProgress('Creating review task…');
-  const result = await resp.json();
-  onProgress('Assigning it to the user…');
-  onProgress('Nearly completed…');
-  return result;
-}
-
 // Every task always shows the same set of action buttons; each one is disabled
 // when the transition is not valid from the task's current status (e.g. a task
 // already in progress shows Start disabled, a completed task shows Complete
@@ -539,9 +567,13 @@ const TASK_ACTIONS = [
   // wfAction = Workfront work-action verb (from the native "Work On It" call).
   // Start is confirmed (acceptWork); Complete/Reject verbs are TBD — capture the
   // "Mark as Done" / reject requests and fill them in to switch off the fallback.
-  { key: 'INP', label: 'Start', icon: 'play', wfAction: 'acceptWork' },
+  {
+    key: 'INP', label: 'Start', icon: 'play', wfAction: 'acceptWork',
+  },
   { key: 'CPL', label: 'Complete', icon: 'check' },
-  { key: 'REJ', label: 'Reject', icon: 'close', variant: 'secondary' },
+  {
+    key: 'REJ', label: 'Reject', icon: 'close', variant: 'secondary',
+  },
 ];
 
 // Statuses from which each action is still available. Anything else → disabled.
@@ -576,6 +608,23 @@ function taskProgressLabel(task) {
   return `${pct}% · ${doneH}/${plannedH}h`;
 }
 
+// Clickable stat tiles; "all" (Assigned to you) applies no extra filter.
+const TASK_STAT_FILTERS = {
+  all: () => true,
+  inprogress: (t) => t.status === 'INP',
+  due: (t) => {
+    const raw = t.plannedCompletionDate || t.commitDate;
+    if (!raw || t.status === 'CPL') return false;
+    const due = new Date(String(raw).slice(0, 10));
+    if (Number.isNaN(due.getTime())) return false;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    return due >= start && due <= end;
+  },
+};
+
 /* ── Lit component ───────────────────────────────────────────────────── */
 
 class RefDemoTaskManagement extends LitElement {
@@ -583,20 +632,24 @@ class RefDemoTaskManagement extends LitElement {
     token: { attribute: false },
     context: { attribute: false },
     onClose: { attribute: false },
+    _setup: { state: true }, // { state, repo, instance, project, busy, error, message }
     _allowed: { state: true }, // undefined while gating, then boolean
-    _tab: { state: true }, // 'service' | 'tasks'
+    _tab: { state: true }, // 'setup' | 'tasks'
     // Service tab
     _view: { state: true }, // 'confirm' | 'loading' | 'result'
     _isSuccess: { state: true },
     _message: { state: true },
     _loadingMessage: { state: true },
-    _serviceUrl: { state: true },
     // Tasks tab
     _tasksState: { state: true }, // 'idle' | 'loading' | 'loaded' | 'error'
     _tasks: { state: true },
     _tasksError: { state: true },
+    _taskActionError: { state: true },
     _busyTaskId: { state: true },
     _taskQuery: { state: true },
+    _showAllTasks: { state: true },
+    _reviewError: { state: true },
+    _statFilter: { state: true }, // 'all' | 'inprogress' | 'due'
     // Task comments
     _commentsTaskId: { state: true }, // task whose comment thread is open
     _comments: { state: true }, // { [taskId]: { state, items, error } }
@@ -621,6 +674,7 @@ class RefDemoTaskManagement extends LitElement {
     this._tasksState = 'idle';
     this._tasks = [];
     this._taskQuery = '';
+    this._statFilter = 'all';
     this._comments = {};
     this._commentDraft = '';
     this._commentPosting = false;
@@ -685,30 +739,47 @@ class RefDemoTaskManagement extends LitElement {
     }
   }
 
+  // Tasks for the page open in DA: review tasks link to the page's aem.page/aem.live URL.
+  get scopedTasks() {
+    if (this._showAllTasks) return this._tasks;
+    let pageRegex;
+    try {
+      const { org, repo, path } = resolveOrgRepo(this.context);
+      const escaped = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pagePath = path.startsWith('/') ? path : `/${path}`;
+      pageRegex = new RegExp(`--${escaped(repo)}--${escaped(org)}\\.aem\\.(page|live)${escaped(pagePath)}(?![\\w/-])`, 'i');
+    } catch (e) {
+      return this._tasks;
+    }
+    return this._tasks.filter((t) => pageRegex.test(t.description || ''));
+  }
+
   get filteredTasks() {
     const q = (this._taskQuery || '').trim().toLowerCase();
-    if (!q) return this._tasks;
-    return this._tasks.filter((t) => {
+    const statFilter = TASK_STAT_FILTERS[this._statFilter] || TASK_STAT_FILTERS.all;
+    const scoped = this.scopedTasks.filter(statFilter);
+    if (!q) return scoped;
+    return scoped.filter((t) => {
       const name = (t.name || '').toLowerCase();
       const project = (t.project?.name || '').toLowerCase();
       return name.includes(q) || project.includes(q);
     });
   }
 
+  get emptyTasksMessage() {
+    if (this._taskQuery) return `No tasks match “${this._taskQuery}”.`;
+    return this._showAllTasks
+      ? 'No tasks match this filter.'
+      : 'No tasks for this page. Switch to “All tasks” to see the rest.';
+  }
+
   get taskStats() {
-    const inProgress = this._tasks.filter((t) => t.status === 'INP').length;
-    const dueThisWeek = this._tasks.filter((t) => {
-      const raw = t.plannedCompletionDate || t.commitDate;
-      if (!raw || t.status === 'CPL') return false;
-      const due = new Date(String(raw).slice(0, 10));
-      if (Number.isNaN(due.getTime())) return false;
-      const start = new Date();
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(start);
-      end.setDate(end.getDate() + 7);
-      return due >= start && due <= end;
-    }).length;
-    return { total: this._tasks.length, inProgress, dueThisWeek };
+    const scoped = this.scopedTasks;
+    return {
+      total: scoped.length,
+      inProgress: scoped.filter(TASK_STAT_FILTERS.inprogress).length,
+      dueThisWeek: scoped.filter(TASK_STAT_FILTERS.due).length,
+    };
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -721,7 +792,66 @@ class RefDemoTaskManagement extends LitElement {
     super.connectedCallback();
     this.shadowRoot.adoptedStyleSheets = [styles];
     this.gateUser();
-    this.loadServiceUrl();
+    this.loadSetup();
+  }
+
+  async loadSetup() {
+    this._setup = { state: 'loading' };
+    const { org, repo } = resolveOrgRepo(this.context);
+    try {
+      const [cfg, access] = await Promise.all([
+        fetchWorkfrontConfig(org, repo, this.token),
+        fetchWorkfrontEntitlements(this.token),
+      ]);
+      if (!cfg.instance) {
+        this._setup = { state: 'error', message: access.error || 'No Workfront instance found for your Adobe org.' };
+        return;
+      }
+      const listed = access.details || [];
+      const instances = (listed.some((d) => d.url === cfg.instance)
+        ? listed
+        : [{ url: cfg.instance, label: new URL(cfg.instance).hostname.split('.')[0], lane: '' }])
+        .map((d) => ({ ...d, status: 'checking' }));
+      this._setup = {
+        state: 'ready', org, repo, instances, selected: cfg.instance,
+      };
+      await Promise.all(instances.map(async (inst) => {
+        let update;
+        try {
+          update = { status: 'ok', project: await findWorkfrontProject(inst.url, repo, this.token) };
+        } catch (e) {
+          update = { status: 'error', error: e.message };
+        }
+        this._setup = {
+          ...this._setup,
+          instances: this._setup.instances
+            .map((i) => (i.url === inst.url ? { ...i, ...update } : i)),
+        };
+      }));
+    } catch (e) {
+      this._setup = { state: 'error', message: e.message };
+    }
+    this.openSetupIfNeeded(org, repo);
+  }
+
+  // Land on Setup when no instance was chosen yet or the chosen one has no site project.
+  openSetupIfNeeded(org, repo) {
+    if (this._tabChosen) return;
+    const chosen = !!localStorage.getItem(instanceStorageKey(org, repo))
+      || this._setup?.instances?.length === 1;
+    if (this._setup?.state === 'error' || !chosen || !this.selectedProject) this._tab = 'setup';
+  }
+
+  get selectedProject() {
+    const st = this._setup;
+    return st?.instances?.find((i) => i.url === st.selected)?.project || null;
+  }
+
+  selectInstance(url) {
+    const { org, repo } = this._setup;
+    localStorage.setItem(instanceStorageKey(org, repo), url);
+    this._setup = { ...this._setup, selected: url };
+    this._tasksState = 'idle';
   }
 
   async gateUser() {
@@ -734,27 +864,13 @@ class RefDemoTaskManagement extends LitElement {
     }
   }
 
-  async loadServiceUrl() {
-    try {
-      const { org, repo } = resolveOrgRepo(this.context);
-      const cfg = await fetchPlaceholders(org, repo);
-      this._serviceUrl = cfg.externalServiceUrl;
-    } catch (e) {
-      this._serviceUrl = '';
-    }
-  }
-
   /* ── Service tab ── */
 
   async run() {
     this._view = 'loading';
     this.startProgressSequence();
     try {
-      await invokeExternalService(
-        this.token,
-        this.context,
-        (message) => this.handleServiceProgress(message),
-      );
+      await this.createReviewInWorkfront();
       this.advanceProgressTo(REVIEW_PROGRESS_SEQUENCE.length - 1);
       this.setLoadingMessage('Done.');
       this._isSuccess = true;
@@ -764,10 +880,24 @@ class RefDemoTaskManagement extends LitElement {
       console.error('[task-management] Error:', err);
       this._isSuccess = false;
       this._message = err.message || 'Review request failed. Please try again.';
+      this._reviewError = err;
     } finally {
       this.stopProgressSequence();
     }
     this._view = 'result';
+    if (this._isSuccess) this.loadTasks();
+  }
+
+  async createReviewInWorkfront() {
+    const { org, repo, path } = resolveOrgRepo(this.context);
+    this.handleServiceProgress('Fetching page details…');
+    const { instance } = await fetchWorkfrontConfig(org, repo, this.token);
+    const project = this.selectedProject || await findWorkfrontProject(instance, repo, this.token);
+    if (!project) throw new Error(`No Workfront project named "${repo}" found. Create it in the Setup tab first.`);
+    const title = await fetchPageTitle(org, repo, path, this.token);
+    this.handleServiceProgress('Creating review task…');
+    const page = { title, url: buildAemPageUrl(org, repo, path) };
+    await createReviewTask(instance, project, page, this.token);
   }
 
   close() {
@@ -783,6 +913,7 @@ class RefDemoTaskManagement extends LitElement {
   /* ── Tasks tab ── */
 
   selectTab(tab) {
+    this._tabChosen = true;
     this._tab = tab;
     if (tab === 'tasks' && this._tasksState === 'idle') this.loadTasks();
   }
@@ -791,12 +922,13 @@ class RefDemoTaskManagement extends LitElement {
     if (this._commentPosting) return;
     this._tasksState = 'loading';
     this._tasksError = undefined;
+    this._taskActionError = undefined;
     try {
       const { org, repo } = resolveOrgRepo(this.context);
       const profile = await fetchUserProfile(this.token);
-      const cfg = await fetchWorkfrontConfig(org, repo);
+      const cfg = await fetchWorkfrontConfig(org, repo, this.token);
       if (!cfg.instance) {
-        throw new Error('Workfront instance URL is not configured. Add a "workfront-instance-url" entry to /config/placeholders.json.');
+        throw new Error('No Workfront instance found for your Adobe org.');
       }
       const userId = await fetchWorkfrontUserId(cfg.instance, profile.userEmail, this.token);
       if (!userId) throw new Error(`No Workfront user found for ${profile.userEmail}.`);
@@ -805,7 +937,7 @@ class RefDemoTaskManagement extends LitElement {
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[task-management] Tasks error:', err);
-      this._tasksError = err.message || 'Failed to load tasks.';
+      this._tasksError = err;
       this._tasksState = 'error';
     }
   }
@@ -813,12 +945,12 @@ class RefDemoTaskManagement extends LitElement {
   async runTaskAction(task, action) {
     if (this._commentPosting) return;
     this._busyTaskId = task.id;
-    this._tasksError = undefined;
+    this._taskActionError = undefined;
     try {
       const { org, repo } = resolveOrgRepo(this.context);
-      const cfg = await fetchWorkfrontConfig(org, repo);
+      const cfg = await fetchWorkfrontConfig(org, repo, this.token);
       if (!cfg.actionUrl) {
-        throw new Error('Workfront instance URL is not configured. Add a "workfront-instance-url" entry to /config/placeholders.json.');
+        throw new Error('No Workfront instance found for your Adobe org.');
       }
       await updateWorkfrontTask(cfg.actionUrl, task, action, this.token);
       // "Work On It" (acceptWork) only accepts the work; follow it with a status
@@ -830,8 +962,7 @@ class RefDemoTaskManagement extends LitElement {
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[task-management] Task action error:', err);
-      this._tasksError = err.message || 'Failed to update task.';
-      this._tasksState = 'error';
+      this._taskActionError = err;
     } finally {
       this._busyTaskId = undefined;
     }
@@ -841,9 +972,9 @@ class RefDemoTaskManagement extends LitElement {
 
   async getWorkfrontInstance() {
     const { org, repo } = resolveOrgRepo(this.context);
-    const cfg = await fetchWorkfrontConfig(org, repo);
+    const cfg = await fetchWorkfrontConfig(org, repo, this.token);
     if (!cfg.instance) {
-      throw new Error('Workfront instance URL is not configured. Add a "workfront-instance-url" entry to /config/placeholders.json.');
+      throw new Error('No Workfront instance found for your Adobe org.');
     }
     return cfg.instance;
   }
@@ -992,40 +1123,6 @@ class RefDemoTaskManagement extends LitElement {
 
   /* ── Renderers ── */
 
-  renderConfirm() {
-    return html`
-      <div class="task-management-panel">
-        <p class="task-management-message">
-          Send this page for review?
-          <span class="info-tip" tabindex="0" role="button" aria-label="Endpoint configuration info">
-            ${ACTION_ICONS.info()}
-            <span class="info-tip-bubble" role="tooltip">Submission endpoint can be configured in the placeholders file with key : external-service-url</span>
-          </span>
-        </p>
-        <div class="task-management-actions">
-          <sl-button class="secondary" @click=${this.close}>No</sl-button>
-          <sl-button ?disabled=${!this._serviceUrl} @click=${async () => {
-            await this.sendAnalyticsForReview();
-            this.run();
-          }}>Yes</sl-button>
-        </div>
-      </div>`;
-  }
-
-  renderResult() {
-    return html`
-      <div class="task-management-panel">
-        <div class="task-management-result">
-          <div class="task-management-icon">${this._isSuccess ? iconSuccess() : iconFailure()}</div>
-          <p class="task-management-label">${this._isSuccess ? 'Success' : 'Failed'}</p>
-          <p class="task-management-detail">${this._message}</p>
-        </div>
-        <div class="task-management-actions">
-          <sl-button @click=${this.showTasksAfterRequest}>Close</sl-button>
-        </div>
-      </div>`;
-  }
-
   renderNoAccess() {
     return html`
       <div class="task-management-panel">
@@ -1040,22 +1137,42 @@ class RefDemoTaskManagement extends LitElement {
       </div>`;
   }
 
-  renderService() {
-    switch (this._view) {
-      case 'loading':
-        return html`
-          <div class="task-management-panel">
-            <div class="task-management-loading">
-              <div class="spinner" aria-hidden="true"></div>
-              <p class="task-management-message">${this._loadingMessage}</p>
-            </div>
-          </div>`;
-      case 'result':
-        return this.renderResult();
-      case 'confirm':
-      default:
-        return this.renderConfirm();
+  renderApprovalSection() {
+    let body;
+    if (this._view === 'loading') {
+      body = html`
+        <div class="approval-row">
+          <div class="spinner" aria-hidden="true"></div>
+          <span>${this._loadingMessage}</span>
+        </div>`;
+    } else if (this._view === 'result' && !this._isSuccess) {
+      body = renderAlert(this._reviewError || new Error(this._message), {
+        title: 'Couldn\'t send for review',
+        onDismiss: this.showTasksAfterRequest,
+      });
+    } else if (this._view === 'result') {
+      body = html`
+        <div class="approval-row">
+          <span class="approval-icon">${iconSuccess()}</span>
+          <span><strong>Success</strong> – ${this._message}</span>
+          <sl-button class="secondary" @click=${this.showTasksAfterRequest}>Dismiss</sl-button>
+        </div>`;
+    } else {
+      body = html`
+        <div class="approval-row">
+          <span>Send this page for review?
+            <span class="info-tip" tabindex="0" role="button" aria-label="Review request info">
+              ${ACTION_ICONS.info()}
+              <span class="info-tip-bubble" role="tooltip">Creates a review task under this site's Workfront project (see Setup).</span>
+            </span>
+          </span>
+          <sl-button ?disabled=${!this.selectedProject} @click=${async () => {
+  await this.sendAnalyticsForReview();
+  this.run();
+}}>Request approval</sl-button>
+        </div>`;
     }
+    return html`<section class="approval" aria-label="Request approval">${body}</section>`;
   }
 
   renderTask(task) {
@@ -1272,16 +1389,7 @@ class RefDemoTaskManagement extends LitElement {
             </div>
           </div>`;
       case 'error':
-        return html`
-          <div class="task-management-panel">
-            <div class="task-management-result">
-              <div class="task-management-icon">${iconFailure()}</div>
-              <p class="task-management-detail">${this._tasksError}</p>
-            </div>
-            <div class="task-management-actions">
-              <sl-button @click=${this.loadTasks}>Retry</sl-button>
-            </div>
-          </div>`;
+        return renderAlert(this._tasksError, { onRetry: () => this.loadTasks() });
       case 'loaded': {
         if (!this._tasks.length) {
           return html`<div class="task-management-panel"><p class="task-management-message">No tasks assigned to you.</p></div>`;
@@ -1290,13 +1398,30 @@ class RefDemoTaskManagement extends LitElement {
         const stats = this.taskStats;
         return html`
           <div class="tasks-view">
+            ${this._taskActionError ? renderAlert(this._taskActionError, {
+    title: 'Couldn\'t update the task',
+    onDismiss: () => { this._taskActionError = undefined; },
+  }) : nothing}
             <div class="tasks-toolbar">
+              <div class="scope-toggle" role="group" aria-label="Task scope">
+                <button type="button" class=${this._showAllTasks ? '' : 'active'} aria-pressed=${!this._showAllTasks}
+                  @click=${() => { this._showAllTasks = false; }}>This page</button>
+                <button type="button" class=${this._showAllTasks ? 'active' : ''} aria-pressed=${this._showAllTasks}
+                  @click=${() => { this._showAllTasks = true; }}>All tasks</button>
+              </div>
               <button class="icon-btn refresh-btn" title="Refresh tasks" aria-label="Refresh tasks" @click=${this.loadTasks}>${ACTION_ICONS.refresh()}</button>
             </div>
             <div class="task-stats">
-              <div class="stat"><span class="stat-label" title="Assigned to you">Assigned to you</span><span class="stat-value">${stats.total}</span></div>
-              <div class="stat"><span class="stat-label" title="In progress">In progress</span><span class="stat-value">${stats.inProgress}</span></div>
-              <div class="stat"><span class="stat-label" title="Due this week">Due this week</span><span class="stat-value">${stats.dueThisWeek}</span></div>
+              ${[
+    ['all', 'Assigned to you', stats.total],
+    ['inprogress', 'In progress', stats.inProgress],
+    ['due', 'Due this week', stats.dueThisWeek],
+  ].map(([key, label, value]) => html`
+                <button type="button" class="stat ${this._statFilter === key ? 'active' : ''}"
+                  aria-pressed=${this._statFilter === key}
+                  @click=${() => { this._statFilter = this._statFilter === key ? 'all' : key; }}>
+                  <span class="stat-label" title=${label}>${label}</span><span class="stat-value">${value}</span>
+                </button>`)}
             </div>
             <input
               class="task-search"
@@ -1306,12 +1431,88 @@ class RefDemoTaskManagement extends LitElement {
               @input=${(e) => { this._taskQuery = e.target.value; }} />
             ${tasks.length
     ? html`<ul class="task-list">${tasks.map((t) => this.renderTask(t))}</ul>`
-    : html`<p class="task-management-message">No tasks match “${this._taskQuery}”.</p>`}
+    : html`<p class="task-management-message">${this.emptyTasksMessage}</p>`}
           </div>`;
       }
       default:
         return nothing;
     }
+  }
+
+  updateInstance(url, patch) {
+    this._setup = {
+      ...this._setup,
+      instances: this._setup.instances.map((i) => (i.url === url ? { ...i, ...patch } : i)),
+    };
+  }
+
+  async createSiteProject(inst) {
+    this._setup = { ...this._setup, busy: inst.url };
+    this.updateInstance(inst.url, { createError: undefined });
+    try {
+      const project = await createWorkfrontProject(inst.url, this._setup.repo, this.token);
+      this.updateInstance(inst.url, { project });
+    } catch (e) {
+      this.updateInstance(inst.url, { createError: e });
+    }
+    this._setup = { ...this._setup, busy: '' };
+  }
+
+  renderInstanceCard(inst) {
+    const { selected, repo, busy } = this._setup;
+    const isSelected = inst.url === selected;
+    let status = html`<span class="inst-status">Checking…</span>`;
+    if (inst.status === 'error') {
+      status = html`<span class="inst-status bad">Can't access – ${friendlyError(new Error(inst.error)).detail}</span>`;
+    } else if (inst.status === 'ok') {
+      status = inst.project
+        ? html`<span class="inst-status good">✓ Project "${inst.project.name}" found</span>`
+        : html`<span class="inst-status">No "${repo}" project yet</span>`;
+    }
+    return html`
+      <li class="inst-card ${isSelected ? 'selected' : ''}">
+        <label class="inst-main">
+          <input type="radio" name="wf-instance" .checked=${isSelected}
+            @change=${() => this.selectInstance(inst.url)}>
+          <span class="inst-text">
+            <span class="inst-name">${inst.label}${inst.lane ? html` <span class="inst-lane">${inst.lane}</span>` : nothing}</span>
+            <a class="inst-url" href=${inst.url} target="_blank" rel="noopener">${inst.url}</a>
+            ${status}
+          </span>
+        </label>
+        ${isSelected && inst.status === 'ok' && !inst.project ? html`
+          <button type="button" class="inst-create" ?disabled=${!!busy} @click=${() => this.createSiteProject(inst)}>
+            ${busy === inst.url ? 'Creating…' : `Create ${repo} project`}
+          </button>` : nothing}
+        ${inst.createError ? renderAlert(inst.createError, {
+    title: `Couldn't create the ${repo} project here`,
+    onDismiss: () => this.updateInstance(inst.url, { createError: undefined }),
+  }) : nothing}
+      </li>`;
+  }
+
+  renderSetup() {
+    const st = this._setup;
+    if (!st || st.state === 'loading') return html`<p>Checking Workfront…</p>`;
+    if (st.state === 'error') {
+      return renderAlert(new Error(st.message), { title: 'Couldn\'t set up Workfront', onRetry: () => this.loadSetup() });
+    }
+    const multiple = st.instances.length > 1;
+    return html`
+      <div class="setup-panel">
+        <h2 class="setup-title">Workfront instance</h2>
+        <p class="setup-hint">
+          ${multiple
+    ? `Your Adobe org has access to ${st.instances.length} Workfront instances. Choose the one to use for "${st.repo}".`
+    : `Workfront instance for "${st.repo}".`}
+        </p>
+        <ul class="inst-list">${st.instances.map((i) => this.renderInstanceCard(i))}</ul>
+      </div>`;
+  }
+
+  renderActiveTab() {
+    if (this._tab === 'setup') return this.renderSetup();
+    return html`<div class="tasks-page">${this.renderApprovalSection()}${this.renderTasks()}</div>`;
   }
 
   renderTab(id, label) {
@@ -1329,7 +1530,7 @@ class RefDemoTaskManagement extends LitElement {
       { key: 'eVar16', value: 'da-task-management' },
       { key: 'pageName', value: 'DATaskManagementUsageInfo' },
     ];
-  
+
     try {
       if (typeof sendAnalyticsData === 'function') {
         await sendAnalyticsData(analyticsTaskmanagementData);
@@ -1342,7 +1543,7 @@ class RefDemoTaskManagement extends LitElement {
       console.error('Task management analytics failed:', e);
     }
   }
-  
+
   render() {
     if (this._allowed === undefined) return nothing; // gate not resolved yet
     if (!this._allowed) return this.renderNoAccess();
@@ -1350,10 +1551,16 @@ class RefDemoTaskManagement extends LitElement {
     return html`
       <div class="tabs" role="tablist">
         ${this.renderTab('tasks', 'Tasks')}
-        ${this.renderTab('service', 'Request Approval')}
+        <button
+          role="tab"
+          aria-selected=${this._tab === 'setup'}
+          aria-label="Setup"
+          title="Setup"
+          class="tab tab-setup ${this._tab === 'setup' ? 'active' : ''}"
+          @click=${() => this.selectTab('setup')}>${ACTION_ICONS.gear()}</button>
       </div>
       <div class="tab-panel" role="tabpanel">
-        ${this._tab === 'service' ? this.renderService() : this.renderTasks()}
+        ${this.renderActiveTab()}
       </div>`;
   }
 }

@@ -67,7 +67,9 @@ function buildEndpoint(url, params) {
   return `${baseUrl()}${LIVEDEMOS_ASSETS_PATH}?${qs.toString()}`;
 }
 
-export async function* scrapeStream({ url, params, token, signal }) {
+export async function* scrapeStream({
+  url, params, token, signal,
+}) {
   if (!url) throw new Error('scrapeStream: `url` is required');
   if (!token) throw new Error('scrapeStream: `token` (IMS bearer) is required');
 
@@ -111,8 +113,7 @@ export async function* scrapeStream({ url, params, token, signal }) {
         const rn = buffer.indexOf('\r\n\r\n');
         let sepIdx = -1;
         let sepLen = 0;
-        if (nn !== -1 && (rn === -1 || nn < rn)) { sepIdx = nn; sepLen = 2; }
-        else if (rn !== -1) { sepIdx = rn; sepLen = 4; }
+        if (nn !== -1 && (rn === -1 || nn < rn)) { sepIdx = nn; sepLen = 2; } else if (rn !== -1) { sepIdx = rn; sepLen = 4; }
         if (sepIdx === -1) break;
 
         const frame = buffer.slice(0, sepIdx);
@@ -130,11 +131,15 @@ export async function* scrapeStream({ url, params, token, signal }) {
  * Run a full scrape and return the unwrapped payload from the terminal
  * `result` event, yielding `progress` events to `onProgress` along the way.
  */
-export async function runScrape({ url, params, token, signal, onProgress }) {
+export async function runScrape({
+  url, params, token, signal, onProgress,
+}) {
   let lastStatus = '';
   let finalPayload = null;
 
-  for await (const evt of scrapeStream({ url, params, token, signal })) {
+  for await (const evt of scrapeStream({
+    url, params, token, signal,
+  })) {
     const data = (evt.data && typeof evt.data === 'object') ? evt.data : null;
 
     if (evt.event === 'progress') {
@@ -155,10 +160,9 @@ export async function runScrape({ url, params, token, signal, onProgress }) {
     }
   }
 
-  const unwrapItem = (item) =>
-    (item && typeof item === 'object' && item.data && typeof item.data === 'object')
-      ? { ...item.data, origin: item.origin }
-      : item;
+  const unwrapItem = (item) => ((item && typeof item === 'object' && item.data && typeof item.data === 'object')
+    ? { ...item.data, origin: item.origin }
+    : item);
 
   const unwrapColorTree = (node) => {
     if (!node || typeof node !== 'object') return node;
@@ -202,7 +206,9 @@ export async function runScrape({ url, params, token, signal, onProgress }) {
     })
     .filter((c) => typeof c === 'string' && c);
 
-  return { images, texts, colors, brandColors, status: lastStatus };
+  return {
+    images, texts, colors, brandColors, status: lastStatus,
+  };
 }
 
 /** Group the scraper's flat `texts` array into `{ [component]: string[] }`. */

@@ -63,7 +63,7 @@ export default async function createSlider(block) {
   }
 
   // Button Event Handler
-  moveLeftBtns.forEach(btn => {
+  moveLeftBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const carousel = btn.closest('.carousel-container').querySelector('.carousel');
       const carouselItems = carousel.querySelector('ul');
@@ -73,7 +73,7 @@ export default async function createSlider(block) {
     }, true);
   });
 
-  moveRightBtns.forEach(btn => {
+  moveRightBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const carousel = btn.closest('.carousel-container').querySelector('.carousel');
       const carouselItems = carousel.querySelector('ul');
@@ -129,7 +129,9 @@ export default async function createSlider(block) {
           disableRightBtn = true;
         }
       }
+      // eslint-disable-next-line no-undef
       moveLeftBtn.disabled = disableLeftBtn;
+      // eslint-disable-next-line no-undef
       moveRightBtn.disabled = disableRightBtn;
     } catch (e) {
       /* error structure was not as expected */

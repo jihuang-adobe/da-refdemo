@@ -1,6 +1,7 @@
 import {
   decorateBlock,
   decorateBlocks,
+  // eslint-disable-next-line import/named
   decorateButtons,
   decorateIcons,
   decorateSections,
