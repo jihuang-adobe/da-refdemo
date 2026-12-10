@@ -567,9 +567,13 @@ const TASK_ACTIONS = [
   // wfAction = Workfront work-action verb (from the native "Work On It" call).
   // Start is confirmed (acceptWork); Complete/Reject verbs are TBD — capture the
   // "Mark as Done" / reject requests and fill them in to switch off the fallback.
-  { key: 'INP', label: 'Start', icon: 'play', wfAction: 'acceptWork' },
+  {
+    key: 'INP', label: 'Start', icon: 'play', wfAction: 'acceptWork',
+  },
   { key: 'CPL', label: 'Complete', icon: 'check' },
-  { key: 'REJ', label: 'Reject', icon: 'close', variant: 'secondary' },
+  {
+    key: 'REJ', label: 'Reject', icon: 'close', variant: 'secondary',
+  },
 ];
 
 // Statuses from which each action is still available. Anything else → disabled.
@@ -1163,9 +1167,9 @@ class RefDemoTaskManagement extends LitElement {
             </span>
           </span>
           <sl-button ?disabled=${!this.selectedProject} @click=${async () => {
-    await this.sendAnalyticsForReview();
-    this.run();
-  }}>Request approval</sl-button>
+  await this.sendAnalyticsForReview();
+  this.run();
+}}>Request approval</sl-button>
         </div>`;
     }
     return html`<section class="approval" aria-label="Request approval">${body}</section>`;
@@ -1526,7 +1530,7 @@ class RefDemoTaskManagement extends LitElement {
       { key: 'eVar16', value: 'da-task-management' },
       { key: 'pageName', value: 'DATaskManagementUsageInfo' },
     ];
-  
+
     try {
       if (typeof sendAnalyticsData === 'function') {
         await sendAnalyticsData(analyticsTaskmanagementData);
@@ -1539,7 +1543,7 @@ class RefDemoTaskManagement extends LitElement {
       console.error('Task management analytics failed:', e);
     }
   }
-  
+
   render() {
     if (this._allowed === undefined) return nothing; // gate not resolved yet
     if (!this._allowed) return this.renderNoAccess();

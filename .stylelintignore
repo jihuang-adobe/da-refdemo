@@ -1,0 +1,4 @@
+# Font Awesome vendor file
+styles/fonts.css
+# Has an unclosed rule (~line 418) that browsers currently parse as nesting; fix deliberately, not as a lint cleanup
+blocks/carousel/carousel.css
